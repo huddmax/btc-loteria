@@ -5,3 +5,7 @@
 !/minerar
 !/scan.c
 !/temperatura.c
+!/arm.c
+!/metal.m
+!/lottery.metal
+!/test_hybrid.py

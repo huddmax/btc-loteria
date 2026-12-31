@@ -1,8 +1,13 @@
 #!/bin/zsh
 set -e
 cd "${0:A:h}"
-if [[ ! -f scan.dylib || scan.c -nt scan.dylib ]]; then
-    /usr/bin/clang -O3 -dynamiclib scan.c -o scan.dylib
+if [[ ! -f hybrid.dylib || arm.c -nt hybrid.dylib || scan.c -nt hybrid.dylib || metal.m -nt hybrid.dylib ]]; then
+    tmp="hybrid.$$.dylib"
+    /usr/bin/clang -O3 -dynamiclib -fobjc-arc arm.c metal.m -framework Foundation -framework Metal -o "$tmp"
+    mv "$tmp" hybrid.dylib
+fi
+if [[ ! -x temperatura || temperatura.c -nt temperatura ]]; then
+    /usr/bin/clang temperatura.c -framework IOKit -framework CoreFoundation -o temperatura || echo 'Sensor indisponível'
 fi
 if (( $# == 0 )); then set -- "$(<endereco.txt)"; fi
 exec /usr/bin/python3 -u miner.py "$@"

@@ -3,16 +3,23 @@ import ctypes as c
 import hashlib, itertools, json, math, os, re, socket, sys, threading, time
 from fractions import Fraction
 
-scan = c.CDLL('./scan.dylib').scan
+lib = c.CDLL('./hybrid.dylib')
+scan = lib.fast
 scan.argtypes = [c.c_char_p, c.c_uint32, c.c_uint32, c.c_char_p, c.c_void_p]
 scan.restype = c.c_uint32
+metal = lib.metalScan
+metal.argtypes = scan.argtypes + [c.POINTER(c.c_double)]
+metal.restype = c.c_int
+gpu_busy = 0.0
+gpu_ok = False
+paused = False
 raw = bytes.fromhex
 D1 = 0xffff << 208
 budget = (os.cpu_count() or 1) / 4
 threads = math.ceil(budget)
 duty = budget / threads
-best = [c.create_string_buffer(bytes([255])*32,32) for _ in range(threads)]
-counts = [0]*threads
+best = [c.create_string_buffer(bytes([255])*32,32) for _ in range(threads+1)]
+counts = [0]*(threads+1)
 ids = itertools.count(1)
 lock = threading.Lock()
 current = None
@@ -40,22 +47,36 @@ def send(conn, method, params):
         conn.sendall((json.dumps(dict(id=n, method=method, params=params))+'\n').encode())
 
 def worker(i):
+    global gpu_busy, gpu_ok
+    gpu = i == threads
+    busy = c.c_double()
     while True:
         task = current
         if task is None:
             time.sleep(.05)
             continue
         conn, job, ex1, size, target = task
-        for x in range(i, 1 << (8*size), threads):
+        for x in range(i, 1 << (8*size), threads+1):
             if current is not task:
                 break
             ex2 = x.to_bytes(size,'big').hex()
             h = header(job, ex1+ex2)
             start = 0
             while current is task and start < 2**32:
-                batch = min(65536, 2**32-start)
+                if paused:
+                    time.sleep(.2)
+                    continue
+                batch = min(8388608 if gpu else 65536, 2**32-start)
                 t = clock()
-                offset = scan(h,start,batch,target,best[i])
+                if gpu:
+                    offset = metal(h,start,batch,target,best[i],c.byref(busy))
+                    if offset < 0:
+                        gpu_ok = False
+                        status('Falha no Metal. Continuando na CPU.')
+                        return
+                    gpu_busy += busy.value
+                else:
+                    offset = scan(h,start,batch,target,best[i])
                 elapsed = clock()-t
                 done = min(batch,offset+1)
                 counts[i] += done
@@ -77,7 +98,7 @@ def worker(i):
                             with open('candidatos.log','a') as log:
                                 print(time.ctime(), alert, file=log)
                 start += done
-                time.sleep(elapsed*(1/duty-1))
+                time.sleep(max(0,4*busy.value-elapsed) if gpu else elapsed*(1/duty-1))
             if current is task and not conn:
                 break
         if current is task and conn:
@@ -140,31 +161,45 @@ def report(seconds):
     print('%.2f MH/s | %.1f%% da CPU total' % ((sum(counts)-n)/dt/1e6,
           100*(time.process_time()-cpu)/dt/(budget*4)))
 
+def thermal():
+    global paused
+    try:
+        lines = subprocess.check_output(['./temperatura'],timeout=1,text=True).splitlines()
+        temp = max(float(l.split()[0]) for l in lines if 'PMU tdie' in l and 0<float(l.split()[0])<130)
+        paused = temp > 75 if paused else temp >= 85
+        return '%.1f °C' % temp
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return 'sem sensor'
+
 def monitor():
     start = t = clock()
     n = cpu = 0
-    temp = 'indisponível'
+    last_busy = last_gpu = 0
     while True:
         time.sleep(2)
-        try:
-            lines = subprocess.check_output(['./temperatura'],timeout=1,text=True).splitlines()
-            temp = '%.1f °C' % max(float(l.split()[0]) for l in lines if 'PMU tdie' in l and 0<float(l.split()[0])<130)
-        except (OSError,ValueError,subprocess.SubprocessError): pass
+        temp = thermal()
         now,total,used = clock(),sum(counts),time.process_time()
         speed = (total-n)/(now-t)/1e6
         pct = 100*(used-cpu)/(now-t)/(budget*4)
+        gspeed = (counts[-1]-last_gpu)/(now-t)/1e6
+        gpct = 100*(gpu_busy-last_busy)/(now-t)
+        last_busy,last_gpu = gpu_busy,counts[-1]
         t,n,cpu = now,total,used
         m,sec = divmod(int(now-start),60)
         h,m = divmod(m,60)
         value = min(int.from_bytes(b.raw,'little') for b in best)
         record = f'{D1/max(value,1):,.6g}' if total else '—'
         state = 'MINERANDO' if current else 'CONECTANDO'
+        if paused: state = 'PAUSA TÉRMICA'
+        mode = 'ARM + Metal' if gpu_ok else 'só CPU'
         panel = f"""[1;33m  ₿  LOTTERY     /     BITCOIN SOLO     /     CKPOOL[0m
   ────────────────────────────────────────────────────
   {state:<16} {h:02}:{m:02}:{sec:02}             PID {os.getpid()}
 
   Velocidade       [1;36m{speed:8.2f} MH/s[0m
-  CPU do Mac       {pct:8.1f} %        meta 25%
+  CPU ARM          {speed-gspeed:8.2f} MH/s   {pct:5.1f}% do Mac
+  GPU Metal        {gspeed:8.2f} MH/s   {gpct:5.1f}% do tempo
+  Modo              {mode}   ·   metas 25% / 25%
   Chip (máxima)    {temp:>11}
   Tentativas       {total:,}
   Melhor dificuldade   {record}
@@ -200,7 +235,7 @@ def exclusive():
     if os.path.exists('.painel'): os.unlink('.painel')
 
 def main():
-    global address,current
+    global address,current,gpu_ok
     # Known Bitcoin genesis block
     h = raw('01000000'+'00'*32+'3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d')
     assert scan(h,2083236890,10,D1.to_bytes(32,'little'),c.create_string_buffer(32)) == 3
@@ -208,13 +243,18 @@ def main():
     if address!='--teste' and not re.fullmatch(r'(bc1[ac-hj-np-z02-9]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})',address):
         sys.exit('Use ./minerar --teste ou ./minerar ENDEREÇO_PÚBLICO_BTC')
     exclusive()
+    thermal()
+    check = c.create_string_buffer(b'\xff'*32,32)
+    gpu_ok = metal(h,2083236890,10,D1.to_bytes(32,'little'),check,c.byref(c.c_double())) == 3
+    print('ARM + Metal' if gpu_ok else 'Metal indisponível, usando CPU')
     print(threads,'threads | meta de 25% da CPU | Ctrl+C para parar')
-    for i in range(threads):
+    for i in range(threads+int(gpu_ok)):
         threading.Thread(target=worker,args=(i,),daemon=True).start()
     if address=='--teste':
         print('Bloco gênese verificado. Teste offline de 5 segundos.')
         current = (None,['0','00'*32,'','',[],'01000000','1d00ffff','00000000',True],'',4,bytes(32))
         report(5)
+        print('GPU %.2f MH/s | %.1f%% do tempo' % (counts[-1]/5e6,gpu_busy*20))
         return
     threading.Thread(target=monitor,daemon=True).start()
     while True:
