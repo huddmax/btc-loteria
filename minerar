@@ -1,0 +1,8 @@
+#!/bin/zsh
+set -e
+cd "${0:A:h}"
+if [[ ! -f scan.dylib || scan.c -nt scan.dylib ]]; then
+    /usr/bin/clang -O3 -dynamiclib scan.c -o scan.dylib
+fi
+if (( $# == 0 )); then set -- "$(<endereco.txt)"; fi
+exec /usr/bin/python3 -u miner.py "$@"
