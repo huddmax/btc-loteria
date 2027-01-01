@@ -18,7 +18,7 @@ for start,n in [(0,257),(2**32-131071,131071)]:
             best = c.create_string_buffer(b'\xff'*32,32)
             assert func(h,start,n,target,best,*args)==expected
             assert best.raw==record
-print('ARM, Metal, limites e temperatura OK')
+print('ARM, Metal, bounds and temperature OK')
 m.address='teste'
 for i in [0,m.threads]:
     a,b=socket.socketpair()
@@ -37,4 +37,4 @@ for i in [0,m.threads]:
     _,jid,extra,stamp,nonce=msg['params']
     assert msg['method']=='mining.submit' and int(extra,16)==i
     assert m.sha(m.header(job,'01'+extra)+bytes.fromhex(nonce)[::-1])[::-1]<=target[::-1]
-    print('Share local válida',i)
+    print('Valid local share',i)

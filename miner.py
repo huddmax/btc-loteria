@@ -37,7 +37,7 @@ def header(job, extra):
     words = b''.join(raw(prev[i:i+8])[::-1] for i in range(0,64,8))
     h = raw(version)[::-1] + words + root + raw(stamp)[::-1] + raw(bits)[::-1]
     if len(h)!=76 or len(prev)!=64:
-        raise ValueError('Cabeçalho inválido')
+        raise ValueError('Invalid header')
     return h
 
 def send(conn, method, params):
@@ -72,7 +72,7 @@ def worker(i):
                     offset = metal(h,start,batch,target,best[i],c.byref(busy))
                     if offset < 0:
                         gpu_ok = False
-                        status('Falha no Metal. Continuando na CPU.')
+                        status('Metal failed. Continuing on CPU.')
                         return
                     gpu_busy += busy.value
                 else:
@@ -86,14 +86,14 @@ def worker(i):
                     bits = raw(job[6])
                     limit = int.from_bytes(bits[1:],'big') << (8*(bits[0]-3))
                     candidate = int.from_bytes(digest,'big') <= limit
-                    print('Enviando share',nonce)
+                    print('Submitting share',nonce)
                     try:
                         send(conn,'mining.submit',[address,job[0],ex2,job[7],nonce])
                     except OSError:
                         break
                     finally:
                         if candidate:
-                            alert = 'BLOCO CANDIDATO (aguarda confirmação): https://mempool.space/block/' + digest.hex()
+                            alert = 'BLOCK CANDIDATE (awaiting confirmation): https://mempool.space/block/' + digest.hex()
                             print('\a' + alert)
                             with open('candidatos.log','a') as log:
                                 print(time.ctime(), alert, file=log)
@@ -121,7 +121,7 @@ def session():
                 p = msg.get('params')
                 if method == 'mining.set_difficulty':
                     diff = Fraction(str(p[0]))
-                    if diff<=0: raise ValueError('Dificuldade inválida')
+                    if diff<=0: raise ValueError('Invalid difficulty')
                     continue
                 if method == 'mining.notify':
                     job = p
@@ -136,29 +136,29 @@ def session():
                     op = pending.pop(msg.get('id'),None)
                     result = msg.get('result')
                     if op == 'mining.submit':
-                        status('Share aceita' if result else 'Share rejeitada',msg.get('error'))
+                        status('Share accepted' if result else 'Share rejected',msg.get('error'))
                         continue
                     if not result:
-                        sys.exit('Pool recusou a conexão: '+str(msg.get('error')))
+                        sys.exit('Pool rejected connection: '+str(msg.get('error')))
                     if op == 'mining.subscribe':
                         sub = result[1:3]
                     elif op == 'mining.authorize':
                         auth = True
-                        status('Autorizado pelo CKPool')
+                        status('Authorized by CKPool')
                     else:
                         continue
                 if auth and job and sub:
                     ex1,size = sub
-                    if not 1<=size<=16: raise ValueError('Extranonce inválido')
+                    if not 1<=size<=16: raise ValueError('Invalid extranonce')
                     header(job,ex1+'00'*size)
                     current = (conn,job,ex1,size,target)
-            raise ConnectionError('Pool desconectou')
+            raise ConnectionError('Pool disconnected')
 
 def report(seconds):
     t,cpu,n = clock(), time.process_time(),sum(counts)
     time.sleep(seconds)
     dt = clock()-t
-    print('%.2f MH/s | %.1f%% da CPU total' % ((sum(counts)-n)/dt/1e6,
+    print('%.2f MH/s | %.1f%% of total CPU' % ((sum(counts)-n)/dt/1e6,
           100*(time.process_time()-cpu)/dt/(budget*4)))
 
 def thermal():
@@ -169,7 +169,7 @@ def thermal():
         paused = temp > 75 if paused else temp >= 85
         return '%.1f °C' % temp
     except (OSError,ValueError,subprocess.SubprocessError):
-        return 'sem sensor'
+        return 'no sensor'
 
 def monitor():
     start = t = clock()
@@ -189,30 +189,30 @@ def monitor():
         h,m = divmod(m,60)
         value = min(int.from_bytes(b.raw,'little') for b in best)
         record = f'{D1/max(value,1):,.6g}' if total else '—'
-        state = 'MINERANDO' if current else 'CONECTANDO'
-        if paused: state = 'PAUSA TÉRMICA'
-        mode = 'ARM + Metal' if gpu_ok else 'só CPU'
+        state = 'MINING' if current else 'CONNECTING'
+        if paused: state = 'THERMAL PAUSE'
+        mode = 'ARM + Metal' if gpu_ok else 'CPU only'
         panel = f"""[1;33m  ₿  LOTTERY     /     BITCOIN SOLO     /     CKPOOL[0m
   ────────────────────────────────────────────────────
   {state:<16} {h:02}:{m:02}:{sec:02}             PID {os.getpid()}
 
-  Velocidade       [1;36m{speed:8.2f} MH/s[0m
-  CPU ARM          {speed-gspeed:8.2f} MH/s   {pct:5.1f}% do Mac
-  GPU Metal        {gspeed:8.2f} MH/s   {gpct:5.1f}% do tempo
-  Modo              {mode}   ·   metas 25% / 25%
-  Chip (máxima)    {temp:>11}
-  Tentativas       {total:,}
-  Melhor dificuldade   {record}
+  Hash rate        [1;36m{speed:8.2f} MH/s[0m
+  CPU ARM          {speed-gspeed:8.2f} MH/s   {pct:5.1f}% of total CPU
+  GPU Metal        {gspeed:8.2f} MH/s   {gpct:5.1f}% of elapsed time
+  Mode              {mode}   ·   targets 25% / 25%
+  Chip (peak)      {temp:>11}
+  Attempts         {total:,}
+  Best difficulty   {record}
 
-  Carteira    {address[:10]}…{address[-8:]}
+  Wallet      {address[:10]}…{address[-8:]}
   ────────────────────────────────────────────────────
   {event[-70:]}
-  Ctrl+C encerra a mineração  ·  atualização a cada 2 s"""
+  Ctrl+C stops mining  ·  refreshes every 2 s"""
         print('\033[H\033[2J'+panel)
         with open('.painel.tmp','w') as out: out.write(panel)
         os.replace('.painel.tmp','.painel')
 
-event = 'Aguardando conexão'
+event = 'Waiting for connection'
 def status(*args):
     global event
     event = ' '.join(map(str,args))
@@ -228,10 +228,10 @@ def exclusive():
             except BlockingIOError:
                 try:
                     with open('.painel') as f:
-                        print('\033[H\033[2J'+f.read().split('  Ctrl+C')[0]+'  Só visualização · Ctrl+C fecha este painel')
+                        print('\033[H\033[2J'+f.read().split('  Ctrl+C')[0]+'  View only · Ctrl+C closes this panel')
                 except FileNotFoundError: pass
                 time.sleep(2)
-            else: sys.exit('Mineração encerrada.')
+            else: sys.exit('Mining stopped.')
     if os.path.exists('.painel'): os.unlink('.painel')
 
 def main():
@@ -240,30 +240,30 @@ def main():
     h = raw('01000000'+'00'*32+'3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d')
     assert scan(h,2083236890,10,D1.to_bytes(32,'little'),c.create_string_buffer(32)) == 3
     address = sys.argv[1] if len(sys.argv)==2 else ''
-    if address!='--teste' and not re.fullmatch(r'(bc1[ac-hj-np-z02-9]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})',address):
-        sys.exit('Use ./minerar --teste ou ./minerar ENDEREÇO_PÚBLICO_BTC')
+    if address not in ('--test','--teste') and not re.fullmatch(r'(bc1[ac-hj-np-z02-9]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})',address):
+        sys.exit('Run ./mine --help for usage')
     exclusive()
     thermal()
     check = c.create_string_buffer(b'\xff'*32,32)
     gpu_ok = metal(h,2083236890,10,D1.to_bytes(32,'little'),check,c.byref(c.c_double())) == 3
-    print('ARM + Metal' if gpu_ok else 'Metal indisponível, usando CPU')
-    print(threads,'threads | meta de 25% da CPU | Ctrl+C para parar')
+    print('ARM + Metal' if gpu_ok else 'Metal unavailable, using CPU')
+    print(threads,'threads | 25% CPU target | Ctrl+C to stop')
     for i in range(threads+int(gpu_ok)):
         threading.Thread(target=worker,args=(i,),daemon=True).start()
-    if address=='--teste':
-        print('Bloco gênese verificado. Teste offline de 5 segundos.')
+    if address in ('--test','--teste'):
+        print('Genesis block verified. Running a five-second offline test.')
         current = (None,['0','00'*32,'','',[],'01000000','1d00ffff','00000000',True],'',4,bytes(32))
         report(5)
-        print('GPU %.2f MH/s | %.1f%% do tempo' % (counts[-1]/5e6,gpu_busy*20))
+        print('GPU %.2f MH/s | %.1f%% of elapsed time' % (counts[-1]/5e6,gpu_busy*20))
         return
     threading.Thread(target=monitor,daemon=True).start()
     while True:
         try: session()
         except OSError as e:
             current = None
-            status(e,'Nova tentativa em 10 s')
+            status(e,'Retrying in 10 s')
             time.sleep(10)
 
 if __name__ == "__main__":
     try: main()
-    except KeyboardInterrupt: print('Encerrado')
+    except KeyboardInterrupt: print('Stopped')

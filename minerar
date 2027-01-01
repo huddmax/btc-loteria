@@ -7,7 +7,7 @@ if [[ ! -f hybrid.dylib || arm.c -nt hybrid.dylib || scan.c -nt hybrid.dylib || 
     mv "$tmp" hybrid.dylib
 fi
 if [[ ! -x temperatura || temperatura.c -nt temperatura ]]; then
-    /usr/bin/clang temperatura.c -framework IOKit -framework CoreFoundation -o temperatura || echo 'Sensor indisponível'
+    /usr/bin/clang temperatura.c -framework IOKit -framework CoreFoundation -o temperatura || echo 'Sensor unavailable'
 fi
 if (( $# == 0 )); then set -- "$(<endereco.txt)"; fi
 exec /usr/bin/python3 -u miner.py "$@"

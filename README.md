@@ -1,45 +1,36 @@
-# BTC Loteria
+# BTC Loteria — Bitcoin solo miner for Apple Silicon
 
-Minerador experimental de Bitcoin para o Terminal do macOS, testado em Apple Silicon. O modo padrão combina CPU ARM e GPU Metal. As metas são 25% da capacidade lógica da CPU e 25% do tempo da GPU em lotes intercalados com pausas. O tempo da GPU não mede potência nem ocupação dos núcleos. Não há limite rígido. A chance de encontrar um bloco com CPU é extremamente baixa.
+Experimental macOS terminal miner for Solo CKPool. It combines ARM CPU instructions and Apple Metal GPU compute with a Python Stratum client. The odds of finding a Bitcoin block on a Mac are extremely low.
 
-## Como rodar
+## Offline quick start
 
-Requer Python 3.9+, zsh e ferramentas de linha de comando do Xcode (clang). Na pasta do projeto, execute o teste offline de cinco segundos antes de iniciar a mineração.
+Use an Apple Silicon Mac with Xcode Command Line Tools, zsh and Python 3.9+ at /usr/bin/python3. No pip dependencies. From the repository root run
 
-```sh
-./minerar --teste
-```
+    ./mine --help
+    ./mine --test
 
-O iniciador compila o leitor de temperatura automaticamente. Para recompilá-lo manualmente, use o comando abaixo. Ele usa APIs privadas do IOKit e pode não funcionar em todos os Macs. O painel mostra a maior leitura atual dos sensores PMU tdie.
+Help works without compiling. The test builds the native library, checks the Bitcoin genesis block and reports throughput in MH/s after five seconds. It needs no wallet or network. Metal initialization failure selects CPU mode. Use a separate checkout if another session holds the miner lock.
 
-```sh
-clang temperatura.c -framework IOKit -framework CoreFoundation -o temperatura
-```
+For the full offline suite, run the following after the benchmark on a Metal-capable Mac.
 
-Crie um arquivo local chamado `endereco.txt` com uma única linha contendo seu endereço público Bitcoin mainnet. Confira o endereço na carteira. O programa só verifica o formato. Nunca use a chave privada ou a frase de recuperação.
+    /usr/bin/python3 test_hybrid.py
 
-```sh
-./minerar
-```
+The suite checks thermal thresholds, CPU and GPU results, range boundaries and local share submission. See [AGENTS.md](AGENTS.md) for automation and file ownership.
 
-Também é possível passar o endereço público como argumento. Para usar o atalho, adicione `alias lottery='~/btc-loteria/minerar'` ao arquivo `~/.zshrc`, ajustando o caminho se necessário.
+## Live mining
 
-## Operação
+Only use hardware you have permission to run. Create a local address.txt containing one public Bitcoin mainnet payout address. Verify it in your wallet. The miner checks format only. Never enter a private key or recovery phrase.
 
-- A primeira execução abre o painel e inicia o trabalho. Outra execução na mesma pasta abre apenas o painel. Ctrl+C na janela principal encerra a mineração.
-- O painel atualiza a cada dois segundos. A melhor dificuldade é o recorde da sessão, sem garantia de pagamento.
-- O programa envia o endereço público ao [Solo CKPool](https://solo.ckpool.org/) por Stratum TCP sem TLS na porta 3333. Consulte as condições e taxas do serviço.
-- Um bloco candidato gera um aviso e uma entrada em `candidatos.log`. Verifique o hash na blockchain para confirmar a inclusão. Uma share aceita não confirma um bloco.
+    ./mine --live
 
-O programa pausa os cálculos a partir de 85 °C e retoma a 75 °C ou menos. Sem leitura válida, mantém o estado anterior e mostra “sem sensor”. Se o sensor nunca funcionar, a proteção adicional fica indisponível. O modo CPU continua se o teste inicial do Metal falhar.
+This sends the address to [Solo CKPool](https://solo.ckpool.org/) over unencrypted Stratum TCP on port 3333. Check pool terms and fees. The address can appear in process arguments and the dashboard displays part of it. Keep logs and screenshots private.
 
-## Código
+The first session starts mining. A second session in the same folder displays a read-only dashboard. Ctrl+C stops the primary session or closes a viewer. The dashboard refreshes every two seconds. Best difficulty is session-only. Check any candidate in candidatos.log against the blockchain. An accepted share does not establish a payout.
 
-- `minerar` compila a biblioteca de mineração e inicia o Python.
-- `miner.py` gerencia Stratum, trabalhos, controle de CPU e painel.
-- `arm.c` usa instruções SHA-256 do Apple Silicon. `scan.c` contém a implementação de referência.
-- `metal.m` executa `lottery.metal` e verifica os candidatos com CommonCrypto. A GPU usa uma sequência de extranonces separada.
-- `python3 test_hybrid.py` verifica os dois motores, os limites térmicos e o envio local após a compilação. Requer acesso ao Metal.
-- `temperatura.c` consulta os sensores do Mac.
+## Resource use
 
-O Git inclui somente os arquivos listados em `.gitignore`. Adicione uma exceção para cada novo arquivo de código que quiser versionar.
+The targets are 25% of logical CPU capacity and 25% GPU duty time. These are approximate. GPU time does not measure power or core occupancy. The dashboard uses the highest PMU tdie reading. Mining pauses at 85 °C and resumes at or below 75 °C. The sensor uses private IOKit APIs. Missing readings preserve the last pause state. If the sensor never works, thermal pausing is unavailable.
+
+## Compatibility
+
+The original ./minerar launcher still starts live mining from endereco.txt by default and accepts --teste for offline use. Existing aliases can keep using it. New automation should use ./mine with explicit flags.

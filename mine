@@ -1,0 +1,17 @@
+#!/bin/zsh
+set -eu
+cd "${0:A:h}"
+usage='Usage: ./mine --help | --test | --live
+  --test  Run a five-second offline benchmark.
+  --live  Connect to CKPool using the public address in address.txt.'
+if (( $# > 1 )); then print -u2 -- "$usage"; exit 2; fi
+case "${1:-}" in
+  --help|-h|'') print -r -- "$usage" ;;
+  --test) exec ./minerar --test ;;
+  --live)
+    [[ -s address.txt ]] || { print -u2 'Missing or empty address.txt'; exit 2; }
+    address="$(<address.txt)"
+    [[ "$address" != -* && -n "$address" ]] || { print -u2 'Invalid address'; exit 2; }
+    exec ./minerar "$address" ;;
+  *) print -u2 -- "$usage"; exit 2 ;;
+esac
