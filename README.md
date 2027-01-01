@@ -34,3 +34,7 @@ The targets are 25% of logical CPU capacity and 25% GPU duty time. These are app
 ## Compatibility
 
 The original ./minerar launcher still starts live mining from endereco.txt by default and accepts --teste for offline use. Existing aliases can keep using it. New automation should use ./mine with explicit flags.
+
+## License
+
+[MIT](LICENSE)
